@@ -367,7 +367,7 @@ function lawRef(t, inline){ return t ? '<span class="law-ref'+(inline?' inline':
    - money: unit:'만원'|'원' (값은 그 단위의 숫자) / number: unit, max / multi: fields:[{id,label,unit,max}]
    - date: 'YYYY-MM-DD' / search: suggest(q) → 문자열 배열
    - when(a): false면 건너뜀 / validate(v,a): 오류 문구 / optional: 비워도 다음 / help: 회색 안내 */
-window.TAX_CAL_VERSION = { version:'v1.9.5', date:'2026.11.23', lawDate:'2026.11.16' };
+window.TAX_CAL_VERSION = { version:'v1.9.6', date:'2026.12.03', lawDate:'2026.11.16' };
 window.tdsVersionText = function(long){
   var v=window.TAX_CAL_VERSION; return long ? ('계산기 '+v.version+' · '+v.date+' 배포 · 세법 기준일 '+v.lawDate) : v.version;
 };
@@ -407,7 +407,12 @@ document.addEventListener('DOMContentLoaded', function(){
   }
   window.tdsHaptic = haptic;
   /* 두 날짜('YYYY-MM-DD') 사이 개월 수 (꽉 찬 달만) / 개월 → 'N년 M개월' */
-  window.tdsMonthsBetween = function(a,b){ if(!a||!b) return Infinity; var x=new Date(a), y=new Date(b); return (y.getFullYear()-x.getFullYear())*12+(y.getMonth()-x.getMonth())-(y.getDate()<x.getDate()?1:0); };
+  window.tdsMonthsBetween = function(a,b){
+    if(!a||!b) return Infinity;
+    var [ay,am,ad]=a.split('-').map(Number);
+    var [by,bm,bd]=b.split('-').map(Number);
+    return (by-ay)*12+(bm-am)-(bd<ad?1:0);
+  };
   window.tdsYM = function(m){ m=Math.max(0,m|0); var y=Math.floor(m/12), r=m%12; return (y?y+'년':'')+(y&&r?' ':'')+(r||!y?r+'개월':''); };
   /* 결과 금액이 0부터 올라가는 애니메이션 (토스식). 글자 안 첫 숫자만 움직이고 단위는 그대로 */
   window.tdsCountUp = function(el, ms){
@@ -427,7 +432,9 @@ document.addEventListener('DOMContentLoaded', function(){
   window.TDSWizard = function(cfg){
     var a = Object.assign({}, cfg.init||{}), hist=[], idx=0;
     /* 중복 진행 방지: 한 질문에서 넘어가는 동작은 한 번만. 다음 질문이 그려질 때 풀린다 */
-    var locked=false, tapLockUntil=0;
+    var locked=false, tapLockUntil=0, advanceTimer;
+    function cancelAdvance(){ clearTimeout(advanceTimer); }
+    function scheduleAdvance(delay){ cancelAdvance(); advanceTimer=setTimeout(go,delay); }
     /* 넘기는 탭 직후 350ms는 다음 탭을 무시 → 빠른 두 번 탭이 새 질문의 선택지·버튼에 떨어져도 건너뛰지 않음 */
     function tapOK(){ var t=Date.now(); if(t<tapLockUntil) return false; tapLockUntil=t+350; return true; }
     var root=document.createElement('div'); root.className='tds-wiz'; root.id='tds-wiz';
@@ -450,6 +457,7 @@ document.addEventListener('DOMContentLoaded', function(){
     function empty(s,v){ if(s.type==='multi') return false; return v===null||v===undefined||v===''; }
     function go(){
       if(locked) return;
+      cancelAdvance();
       var s=steps[idx], v=value(s);
       if(s.type!=='choice'){
         if(empty(s,v) && !s.optional){ err(s.type==='date'?'날짜를 선택해 주세요':'값을 입력해 주세요'); return; }
@@ -499,7 +507,7 @@ document.addEventListener('DOMContentLoaded', function(){
           if(picked||locked||!tapOK()) return; picked=true;
           haptic(); body.querySelectorAll('.tds-choice').forEach(function(x){x.classList.remove('on');}); b.classList.add('on');
           var raw=b.getAttribute('data-v'), o=s.options.find(function(x){return String(x.v)===raw;}); a[s.id]=o?o.v:raw;
-          setTimeout(go,160);
+          scheduleAdvance(160);
         }; });
         return;
       }
@@ -528,7 +536,14 @@ document.addEventListener('DOMContentLoaded', function(){
       refresh();
       /* 날짜는 고르면 바로 다음으로 (토스처럼). 아이폰은 날짜 창의 '완료'를 누르면 넘어감 */
       if(s.type==='date'){
-        inp.addEventListener('change',function(){ if(!inp.value) return; var m=s.validate?s.validate(inp.value,a):''; if(m){ err(m); return; } haptic(); setTimeout(function(){ if(steps[idx]===s) go(); },250); });
+        inp.addEventListener('change',function(){
+          cancelAdvance();
+          if(!inp.value) return;
+          var m=s.validate?s.validate(inp.value,a):'';
+          err(m);
+          if(m) return;
+          haptic(); scheduleAdvance(250);
+        });
       }
       if(s.type==='search'){
         var box=body.querySelector('.tds-suggest');
@@ -542,6 +557,7 @@ document.addEventListener('DOMContentLoaded', function(){
     }
     next.onclick=function(){ if(!tapOK()) return; haptic(); go(); };
     back.onclick=function(){
+      cancelAdvance();
       if(hist.length){ idx=hist.pop(); render(); return; }
       if(cfg.onExit) cfg.onExit(); else if(window.self===window.top) location.href='index.html';
     };
@@ -1082,7 +1098,8 @@ body{background:#f2f4f6!important;padding:0 16px 48px!important}
   var last = { buyer:'individual', use:'housing' };
   var YN = [{v:true,l:'네'},{v:false,l:'아니요'}];
   function indivHouse(a){ return a.buyer==='individual'&&a.use==='housing'; }
-  function H(a){ return (a.hasExclude&&a.houseNet) ? a.houseNet : a.house; }        // 제외 후 주택 수
+  function hasExcludedHouses(a){ return indivHouse(a)&&a.house!=='1'&&!!a.hasExclude; }
+  function H(a){ return hasExcludedHouses(a)&&a.houseNet ? a.houseNet : a.house; } // 제외 후 주택 수
   function temp(a){ return indivHouse(a)&&H(a)==='2'&&a.tempTwo; }
   function addYears(d,n){ var p=d.split('-'); return (+p[0]+n)+'.'+p[1]+'.'+p[2]; }
   function start(){
@@ -1096,7 +1113,7 @@ body{background:#f2f4f6!important;padding:0 16px 48px!important}
         { id:'hasExclude', type:'choice', q:'주택 수에서 빠지는 집이 있나요?', sub:'상속받은 지 5년이 안 된 주택, 공시가격 1억 원 이하 주택 등은 주택 수에 넣지 않을 수 있어요.',
           when:function(a){return indivHouse(a)&&a.house!=='1';}, options:YN, row:true },
         { id:'houseNet', type:'choice', q:'그 집을 빼면\n모두 몇 채인가요?', sub:'이번에 사는 집을 포함해서 세어 주세요. 이 숫자로 세율을 정해요.',
-          when:function(a){return indivHouse(a)&&a.house!=='1'&&a.hasExclude;},
+          when:hasExcludedHouses,
           options:[{v:'1',l:'1주택'},{v:'2',l:'2주택',when:function(a){return +a.house>=2;}},{v:'3',l:'3주택',when:function(a){return +a.house>=3;}},{v:'4',l:'4주택 이상',when:function(a){return a.house==='4';}}] },
         { id:'tempTwo', type:'choice', q:'원래 살던 집을\n팔 예정인가요?', sub:'이사 등으로 잠시 2주택이 된 경우(일시적 2주택)예요. 기한 안에 원래 집을 팔면 일반세율(1~3%)을 적용해요.',
           when:function(a){return indivHouse(a)&&H(a)==='2';}, options:YN, row:true },
@@ -1126,7 +1143,7 @@ body{background:#f2f4f6!important;padding:0 16px 48px!important}
           : (a.newAcqDate<'2026-10-01' ? '2026년 10월 1일 전 취득이라 3년이에요.'
           : (a.earlyContract ? '2026년 8월 26일까지 계약금을 내서 3년이에요.' : '두 집이 모두 조정대상지역은 아니라서 3년이에요.')));
         Object.assign(S,{ tempYears: two?2:3, tempDeadline: temp(a)&&a.newAcqDate ? addYears(a.newAcqDate, two?2:3) : '', tempReason: reason });
-        Object.assign(S,{ buyer:a.buyer, use:a.use, house:H(a)||'1', houseRaw:a.house||'1', tempTwo:temp(a), hasExclude:indivHouse(a)&&a.house!=='1'&&!!a.hasExclude,
+        Object.assign(S,{ buyer:a.buyer, use:a.use, house:H(a)||'1', houseRaw:a.house||'1', tempTwo:temp(a), hasExclude:hasExcludedHouses(a),
           region:a.region||'regulated', areaOver:!!a.areaOver, metro:a.metro||'metro', corpAge:a.corpAge||'under5' });
         document.getElementById('price').value=a.price;
         updateDyn(); calc();

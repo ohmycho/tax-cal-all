@@ -251,7 +251,7 @@ function lawRef(t, inline){ return t ? '<span class="law-ref'+(inline?' inline':
    - money: unit:'만원'|'원' (값은 그 단위의 숫자) / number: unit, max / multi: fields:[{id,label,unit,max}]
    - date: 'YYYY-MM-DD' / search: suggest(q) → 문자열 배열
    - when(a): false면 건너뜀 / validate(v,a): 오류 문구 / optional: 비워도 다음 / help: 회색 안내 */
-window.TAX_CAL_VERSION = { version:'v1.9.5', date:'2026.11.23', lawDate:'2026.11.16' };
+window.TAX_CAL_VERSION = { version:'v1.9.6', date:'2026.12.03', lawDate:'2026.11.16' };
 window.tdsVersionText = function(long){
   var v=window.TAX_CAL_VERSION; return long ? ('계산기 '+v.version+' · '+v.date+' 배포 · 세법 기준일 '+v.lawDate) : v.version;
 };
@@ -291,7 +291,12 @@ document.addEventListener('DOMContentLoaded', function(){
   }
   window.tdsHaptic = haptic;
   /* 두 날짜('YYYY-MM-DD') 사이 개월 수 (꽉 찬 달만) / 개월 → 'N년 M개월' */
-  window.tdsMonthsBetween = function(a,b){ if(!a||!b) return Infinity; var x=new Date(a), y=new Date(b); return (y.getFullYear()-x.getFullYear())*12+(y.getMonth()-x.getMonth())-(y.getDate()<x.getDate()?1:0); };
+  window.tdsMonthsBetween = function(a,b){
+    if(!a||!b) return Infinity;
+    var [ay,am,ad]=a.split('-').map(Number);
+    var [by,bm,bd]=b.split('-').map(Number);
+    return (by-ay)*12+(bm-am)-(bd<ad?1:0);
+  };
   window.tdsYM = function(m){ m=Math.max(0,m|0); var y=Math.floor(m/12), r=m%12; return (y?y+'년':'')+(y&&r?' ':'')+(r||!y?r+'개월':''); };
   /* 결과 금액이 0부터 올라가는 애니메이션 (토스식). 글자 안 첫 숫자만 움직이고 단위는 그대로 */
   window.tdsCountUp = function(el, ms){
@@ -311,7 +316,9 @@ document.addEventListener('DOMContentLoaded', function(){
   window.TDSWizard = function(cfg){
     var a = Object.assign({}, cfg.init||{}), hist=[], idx=0;
     /* 중복 진행 방지: 한 질문에서 넘어가는 동작은 한 번만. 다음 질문이 그려질 때 풀린다 */
-    var locked=false, tapLockUntil=0;
+    var locked=false, tapLockUntil=0, advanceTimer;
+    function cancelAdvance(){ clearTimeout(advanceTimer); }
+    function scheduleAdvance(delay){ cancelAdvance(); advanceTimer=setTimeout(go,delay); }
     /* 넘기는 탭 직후 350ms는 다음 탭을 무시 → 빠른 두 번 탭이 새 질문의 선택지·버튼에 떨어져도 건너뛰지 않음 */
     function tapOK(){ var t=Date.now(); if(t<tapLockUntil) return false; tapLockUntil=t+350; return true; }
     var root=document.createElement('div'); root.className='tds-wiz'; root.id='tds-wiz';
@@ -334,6 +341,7 @@ document.addEventListener('DOMContentLoaded', function(){
     function empty(s,v){ if(s.type==='multi') return false; return v===null||v===undefined||v===''; }
     function go(){
       if(locked) return;
+      cancelAdvance();
       var s=steps[idx], v=value(s);
       if(s.type!=='choice'){
         if(empty(s,v) && !s.optional){ err(s.type==='date'?'날짜를 선택해 주세요':'값을 입력해 주세요'); return; }
@@ -383,7 +391,7 @@ document.addEventListener('DOMContentLoaded', function(){
           if(picked||locked||!tapOK()) return; picked=true;
           haptic(); body.querySelectorAll('.tds-choice').forEach(function(x){x.classList.remove('on');}); b.classList.add('on');
           var raw=b.getAttribute('data-v'), o=s.options.find(function(x){return String(x.v)===raw;}); a[s.id]=o?o.v:raw;
-          setTimeout(go,160);
+          scheduleAdvance(160);
         }; });
         return;
       }
@@ -412,7 +420,14 @@ document.addEventListener('DOMContentLoaded', function(){
       refresh();
       /* 날짜는 고르면 바로 다음으로 (토스처럼). 아이폰은 날짜 창의 '완료'를 누르면 넘어감 */
       if(s.type==='date'){
-        inp.addEventListener('change',function(){ if(!inp.value) return; var m=s.validate?s.validate(inp.value,a):''; if(m){ err(m); return; } haptic(); setTimeout(function(){ if(steps[idx]===s) go(); },250); });
+        inp.addEventListener('change',function(){
+          cancelAdvance();
+          if(!inp.value) return;
+          var m=s.validate?s.validate(inp.value,a):'';
+          err(m);
+          if(m) return;
+          haptic(); scheduleAdvance(250);
+        });
       }
       if(s.type==='search'){
         var box=body.querySelector('.tds-suggest');
@@ -426,6 +441,7 @@ document.addEventListener('DOMContentLoaded', function(){
     }
     next.onclick=function(){ if(!tapOK()) return; haptic(); go(); };
     back.onclick=function(){
+      cancelAdvance();
       if(hist.length){ idx=hist.pop(); render(); return; }
       if(cfg.onExit) cfg.onExit(); else if(window.self===window.top) location.href='index.html';
     };
@@ -1601,6 +1617,10 @@ body{padding:0 16px 48px!important;display:block!important}
 <script>
 (function(){
   var last = {};
+  function today(){
+    var t=new Date();
+    return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
+  }
   function start(){
     document.getElementById('result-section').style.display='none';
     TDSWizard({
@@ -1609,11 +1629,12 @@ body{padding:0 16px 48px!important;display:block!important}
         { id:'region', type:'search', q:'집이 어디에 있나요?', sub:'시·군·구 또는 동 이름으로 찾아 주세요.', placeholder:'예: 강남구, 수지구',
           suggest:function(q){ return Object.keys(regulatoryDB).filter(function(r){ return r.indexOf(q)>=0; }).sort(); },
           validate:function(v){ return zoneRegionKnown(v) ? '' : '목록에서 지역을 골라 주세요. 목록에 없는 지역은 지정 이력을 확인할 수 없어 판정하지 않아요.'; } },
-        { id:'acqDate', type:'date', q:'언제 취득했나요?', sub:'잔금일 또는 등기접수일 중 빠른 날이에요.\n취득 당시 조정대상지역이었는지에 따라 거주 요건이 달라져요.' },
+        { id:'acqDate', type:'date', q:'언제 취득했나요?', sub:'잔금일 또는 등기접수일 중 빠른 날이에요.\n취득 당시 조정대상지역이었는지에 따라 거주 요건이 달라져요.',
+          max:today(), validate:function(v){ return tdsMonthsBetween(v,today())<0 ? '오늘 이후의 취득일은 선택할 수 없어요' : ''; } },
         { id:'live', type:'multi', q:'그 집에 얼마나 살았나요?', sub:'주민등록 전입 후 실제로 산 기간이에요. 안 살았으면 0으로 두세요.',
           fields:[{id:'liveY',unit:'년'},{id:'liveM',unit:'개월'}],
-          validate:function(v,a){ if(v.liveM>11) return '개월은 11 이하로 입력해 주세요'; var t=new Date(), today=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
-            var hold=tdsMonthsBetween(a.acqDate,today); return (v.liveY*12+v.liveM)>hold ? '취득일부터 오늘까지('+tdsYM(hold)+')보다 길게 살 수 없어요' : ''; } }
+          validate:function(v,a){ if(v.liveM>11) return '개월은 11 이하로 입력해 주세요';
+            var hold=tdsMonthsBetween(a.acqDate,today()); return (v.liveY*12+v.liveM)>hold ? '취득일부터 오늘까지('+tdsYM(hold)+')보다 길게 살 수 없어요' : ''; } }
       ],
       onDone:function(a){
         last=a;
