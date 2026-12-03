@@ -382,3 +382,64 @@ test('질문 넘기기: 양도세 거주기간이 보유기간보다 길면 다�
   await p.fill('[data-f="liveM"]', '9'); await next();
   assert.equal(await p.locator('#tds-wiz').count(), 0, '6년 9개월(보유기간과 같음)은 통과 → 결과');
 });
+
+test('질문 넘기기: 선택 직후 뒤로 가면 예약된 다음 단계가 취소된다', async () => {
+  const p = await open('acquisition.html');
+  await p.locator('.tds-choice').filter({ hasText: '개인' }).click();
+  await p.locator('.tds-choice').filter({ hasText: '상가·업무용' }).waitFor();
+  await p.waitForTimeout(350);
+  await p.evaluate(() => {
+    document.querySelector('.tds-choice[data-v="housing"]').click();
+    document.querySelector('.tds-wiz .tds-back').click();
+  });
+  await p.waitForTimeout(300);
+  assert.match(await p.textContent('.tds-q'), /누가 사시나요/, '선택 타이머가 이전 질문을 넘기지 않음');
+});
+
+test('취득세: 다시 계산해서 1주택을 고르면 이전의 제외 후 주택 수를 쓰지 않는다', async () => {
+  const p = await open('acquisition.html');
+  await p.emulateMedia({ reducedMotion: 'reduce' });
+  const pick = async name => {
+    await p.locator('.tds-choice .t').getByText(name, { exact: true }).click();
+    await p.waitForTimeout(400);
+  };
+  for (const name of ['개인', '주택', '3주택', '네', '2주택', '아니요', '조정대상지역이에요', '85㎡ 이하']) await pick(name);
+  await p.fill('.tds-input', '70000');
+  await p.click('#tds-next');
+  assert.equal(await p.evaluate(() => S.house), '2');
+
+  await p.getByRole('button', { name: '다시 계산하기', exact: true }).click();
+  for (const name of ['개인', '주택', '1주택']) await pick(name);
+  assert.match(await p.textContent('.tds-q'), /사려는 집이/, '1주택에는 예전 일시적 2주택 질문이 나오지 않음');
+  for (const name of ['조정대상지역이에요', '85㎡ 이하']) await pick(name);
+  await p.click('#tds-next');
+  assert.equal(await p.evaluate(() => S.house), '1');
+  assert.match(await p.textContent('#r-total'), /1,285\.9만/);
+});
+
+test('조정지역 진단: 미래 취득일은 날짜 질문에서 바로 안내한다', async () => {
+  const p = await open('capital_gains_zone_check.html');
+  await p.clock.install({ time: new Date('2026-11-23T12:00:00Z') });
+  await p.fill('.tds-input', '서울특별시 강남구');
+  await p.getByRole('button', { name: '서울특별시 강남구', exact: true }).click();
+  await p.fill('input[type="date"].tds-input', '2026-11-24');
+  await p.waitForTimeout(400);
+  assert.match(await p.textContent('.tds-q'), /언제 취득했나요/);
+  assert.match(await p.textContent('.tds-err'), /오늘 이후/);
+
+  await p.fill('input[type="date"].tds-input', '2026-11-23');
+  await p.locator('[data-f="liveY"]').waitFor();
+  await p.getByRole('button', { name: '진단하기', exact: true }).click();
+  assert.equal(await p.locator('#result-section').isVisible(), true, '오늘 취득하고 거주 0개월이면 정상 진단');
+});
+
+test('질문 넘기기: 보유기간은 브라우저 시간대에 따라 달라지지 않는다', async () => {
+  const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' });
+  try {
+    const p = await context.newPage();
+    await p.goto(pathToFileURL(path.join(ROOT, 'capital_gains_tax.html')).href);
+    assert.equal(await p.evaluate(() => tdsMonthsBetween('2020-04-01', '2020-05-01')), 1);
+  } finally {
+    await context.close();
+  }
+});
